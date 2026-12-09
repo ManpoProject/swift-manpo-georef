@@ -1,0 +1,18 @@
+{
+  "name": "manpo-georef-swift-fixtures",
+  "private": true,
+  "type": "module",
+  "description": "Generates golden fixtures for swift-manpo-georef from the reference JS library",
+  "scripts": {
+    "generate": "node generate.mjs"
+  },
+  "dependencies": {
+    "manpo-georeflib": "0.1.7"
+  },
+  "overrides": {
+    "delaunator": "5.0.1",
+    "mathjs": "15.2.0",
+    "geographiclib-geodesic": "2.1.1",
+    "robust-predicates": "3.0.2"
+  }
+}
