@@ -1,0 +1,36 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    container: swift:6.1-noble
+    steps:
+      - uses: actions/checkout@v4
+      - run: swift build
+      - run: swift test
+      - run: swift test -c release
+      - run: Tools/objc-facade-check/run.sh
+
+  macos:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      # Compiles the @objc facade for real and checks bit-parity on Apple silicon.
+      - run: swift build
+      - run: swift test
+      - run: xcodebuild build -scheme ManpoGeoref -destination 'generic/platform=iOS Simulator' -quiet
+
+  fixtures:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      # Regenerating from the pinned JS reference must reproduce the committed fixtures exactly.
+      - run: cd Tools/generate-fixtures && npm ci && npm run generate
+      - run: git diff --exit-code Tests/ManpoGeorefTests/Fixtures

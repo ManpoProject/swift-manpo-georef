@@ -4,7 +4,7 @@
   "type": "module",
   "description": "Generates golden fixtures for swift-manpo-georef from the reference JS library",
   "scripts": {
-    "generate": "node generate.mjs"
+    "generate": "node generate.mjs && node gen-geodesic.mjs"
   },
   "dependencies": {
     "manpo-georeflib": "0.1.7"
