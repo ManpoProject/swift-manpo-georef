@@ -81,7 +81,9 @@ JS to ~1e-10 relative or better, and the TIN agrees exactly for interior points.
     the affine result: 1–2 inverse-fallback points per dataset.
   * The Swift port uses a grid index whose candidate set is provably complete, so it matches JS exactly.
 * **Triangulation.** Python uses scipy/Qhull, JS uses Delaunator. They can choose different
-  diagonals for (nearly) co-circular quadrilaterals. In the `four-points-geo-geo` fixture this
-  changes a few interior results by ~1e-5 relative.
+  diagonals for exactly or nearly co-circular quadrilaterals. In these fixtures the
+  triangulations happened to agree; for example, `four-points-geo-geo` produces the same two
+  triangles. The differences seen there (~1e-5 relative, points outside the hull) come from the
+  planar-versus-geodesic nearest-centroid choice described above.
 * **Linear algebra.** LAPACK partial pivoting versus mathjs's tolerant pivoting gives ulp-level
   differences, except for the ill-conditioned forward polynomials (item 4 above).
