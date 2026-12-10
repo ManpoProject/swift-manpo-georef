@@ -3,7 +3,7 @@
 // dependencies pinned to the versions in the JS repository's own lockfile).
 //
 // Usage (from this folder):   npm ci && npm run generate
-// The JS library is installed from GitHub at a pinned commit (see package.json); it pins its
+// The JS library is installed from npm at an exact version (see package.json); it pins its
 // own dependencies exactly since 0.2.0.
 //
 // Output: Tests/ManpoGeorefTests/Fixtures/georef.json (plus geodesic.json via gen-geodesic.mjs).

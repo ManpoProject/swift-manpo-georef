@@ -1,8 +1,7 @@
 # swift-manpo-georef
 
 A Swift port of the Manpo georeferencing library
-([`manpo-georeflib`](https://github.com/ManpoProject/js-manpo-georef-lib), JavaScript, v0.2.0 —
-commit `8d0b9de`).
+([`manpo-georeflib`](https://github.com/ManpoProject/js-manpo-georef-lib), JavaScript, v0.2.0).
 It maps between illustrated or hand-drawn map images (pixel coordinates) and geographic
 coordinates, using paired control points:
 
@@ -202,7 +201,7 @@ release (`-O`) builds.
 
 ```bash
 cd Tools/generate-fixtures
-npm ci            # manpo-georeflib 0.2.0 from GitHub at a pinned commit; it pins its own dependencies
+npm ci            # manpo-georeflib 0.2.0 from npm (exact version); it pins its own dependencies
                   # exactly: delaunator 5.0.1, mathjs 15.2.0, geographiclib-geodesic 2.1.1, robust-predicates 3.0.2
 npm run generate  # writes Tests/ManpoGeorefTests/Fixtures/georef.json and geodesic.json
 swift test

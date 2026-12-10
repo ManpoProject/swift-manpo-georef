@@ -8,7 +8,7 @@ changed in the JS or Python repositories.
 ## Status (manpo-georeflib 0.2.0)
 
 JS items 1–5 below were fixed in `manpo-georeflib` 0.2.0
-(ManpoProject/js-manpo-georef-lib PR #1, commit `8d0b9de`, not yet on npm). The Swift port follows
+(ManpoProject/js-manpo-georef-lib PR #1, commit `8d0b9de`, published to npm as 0.2.0). The Swift port follows
 0.2.0 and stays bit-identical, including the new error messages.
 
 * `nearestTriangleInTIN` returns the triangle index.

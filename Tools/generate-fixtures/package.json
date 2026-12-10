@@ -7,6 +7,6 @@
     "generate": "node generate.mjs && node gen-geodesic.mjs"
   },
   "dependencies": {
-    "manpo-georeflib": "github:ManpoProject/js-manpo-georef-lib#8d0b9de13b6752c2c3d7a5f5f912b8fc0103a751"
+    "manpo-georeflib": "0.2.0"
   }
 }
