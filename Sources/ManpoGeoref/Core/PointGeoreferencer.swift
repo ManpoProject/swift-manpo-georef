@@ -23,10 +23,23 @@ public struct TransformExtra: Hashable, Sendable, Codable {
 }
 
 /// Fitted coefficients of a TPS or polynomial transform (JS `{ x: [...], y: [...] }`).
+///
+/// Polynomial coefficients fitted since 0.2.0 are in normalised source coordinates and carry the
+/// normalisation (`center`, `scale`); coefficients without it (e.g. exported by an older version)
+/// are applied to raw coordinates, as in JS.
 public struct TransformCoefficients: Hashable, Sendable, Codable {
     public var x: [Double]
     public var y: [Double]
-    public init(x: [Double], y: [Double]) { self.x = x; self.y = y }
+    /// Per-axis centre subtracted from source coordinates before evaluation (polynomials only).
+    public var center: [Double]?
+    /// Per-axis scale dividing the centred source coordinates (polynomials only).
+    public var scale: [Double]?
+    public init(x: [Double], y: [Double], center: [Double]? = nil, scale: [Double]? = nil) {
+        self.x = x
+        self.y = y
+        self.center = center
+        self.scale = scale
+    }
 }
 
 /// Precomputed / cached parameters (JS `params`). Pass a previously exported value to the
@@ -262,6 +275,10 @@ public final class PointGeoreferencer: @unchecked Sendable {
         }
     }
 
+    /// Least-squares polynomial fit (JS `_calculatePolynomialCoefficients`, 0.2.0): normalise each
+    /// source axis (centre = left-to-right sum / n, scale = max |deviation|, 1 if 0), build the
+    /// monomial design matrix in normalised coordinates, solve by Householder QR, and reject a
+    /// rank-deficient R.
     static func calculatePolynomialCoefficients(_ sourcePoints: [Point2D], _ targetPoints: [Point2D],
                                                 order: PolynomialOrder) throws -> TransformCoefficients {
         let n = sourcePoints.count
@@ -269,23 +286,36 @@ public final class PointGeoreferencer: @unchecked Sendable {
         if n < order.requiredPoints {
             throw InsufficientControlPointsError(required: order.requiredPoints, actual: n, method: method)
         }
-        let A = sourcePoints.map { polynomialTerms($0.x, $0.y, order: order) }
+        var center = [0.0, 0.0]
+        var scale = [0.0, 0.0]
+        for k in 0..<2 {
+            var sum = 0.0
+            for p in sourcePoints { sum += k == 0 ? p.x : p.y }
+            center[k] = sum / Double(n)
+            var maxDev = 0.0
+            for p in sourcePoints {
+                let d = Swift.abs((k == 0 ? p.x : p.y) - center[k])
+                if d > maxDev { maxDev = d }
+            }
+            scale[k] = maxDev > 0 ? maxDev : 1
+        }
+        let A = sourcePoints.map { polynomialTerms(($0.x - center[0]) / scale[0], ($0.y - center[1]) / scale[1], order: order) }
         let bx = targetPoints.map(\.x)
         let by = targetPoints.map(\.y)
-        let AT = MathJS.transpose(A)
-        let ATA = MathJS.multiply(AT, A)
-        let ATbx = MathJS.multiply(AT, bx)
-        let ATby = MathJS.multiply(AT, by)
-        let lupATA = MathJS.lup(ATA)
-        do {
-            return TransformCoefficients(x: try MathJS.lusolve(lupATA, ATbx), y: try MathJS.lusolve(lupATA, ATby))
-        } catch let f as MathJS.Failure {
-            throw SingularMatrixError(method: method, cause: f.message)
+        let (solutions, diagR) = householderLeastSquares(A, [bx, by])
+        if let deficiency = rankDeficiency(diagR, dim: Swift.max(n, A[0].count)) {
+            throw SingularMatrixError(method: method, cause: deficiency)
         }
+        return TransformCoefficients(x: solutions[0], y: solutions[1], center: center, scale: scale)
     }
 
     static func applyPolynomial(_ p: Point2D, order: PolynomialOrder, coeffs: TransformCoefficients) -> Point2D {
-        let vec = polynomialTerms(p.x, p.y, order: order)
+        var x = p.x, y = p.y
+        if let c = coeffs.center, let s = coeffs.scale {
+            x = (x - c[0]) / s[0]
+            y = (y - c[1]) / s[1]
+        }
+        let vec = polynomialTerms(x, y, order: order)
         return Point2D(MathJS.dot(coeffs.x, vec), MathJS.dot(coeffs.y, vec))
     }
 
@@ -350,12 +380,45 @@ public final class PointGeoreferencer: @unchecked Sendable {
         for row in MathJS.transpose(P) { M.append(row + [0, 0, 0]) }
         let yx = targetPoints.map(\.x) + [0, 0, 0]
         let yy = targetPoints.map(\.y) + [0, 0, 0]
+        // mathjs's tolerant zero test can let a singular system through, so rank is checked first.
+        if let deficiency = tpsRankDeficiency(sourcePoints) {
+            throw SingularMatrixError(method: "TPS", cause: deficiency)
+        }
         let lupM = MathJS.lup(M)
         do {
             return TransformCoefficients(x: try MathJS.lusolve(lupM, yx), y: try MathJS.lusolve(lupM, yy))
         } catch let f as MathJS.Failure {
             throw SingularMatrixError(method: "TPS", cause: f.message)
         }
+    }
+
+    /// JS `_tpsRankDeficiency` (0.2.0): rank check on a copy of the points centred on their mean and
+    /// divided by their largest |deviation| over both axes; the solve still uses the original system.
+    static func tpsRankDeficiency(_ sourcePoints: [Point2D]) -> String? {
+        let n = sourcePoints.count
+        var center = [0.0, 0.0]
+        for k in 0..<2 {
+            var sum = 0.0
+            for p in sourcePoints { sum += k == 0 ? p.x : p.y }
+            center[k] = sum / Double(n)
+        }
+        var scale = 0.0
+        for p in sourcePoints {
+            for k in 0..<2 {
+                let d = Swift.abs((k == 0 ? p.x : p.y) - center[k])
+                if d > scale { scale = d }
+            }
+        }
+        if !(scale > 0) { scale = 1 }
+        let q = sourcePoints.map { Point2D(($0.x - center[0]) / scale, ($0.y - center[1]) / scale) }
+        let P = q.map { [1, $0.x, $0.y] }
+        let K = makeTPSKernelMatrix(q)
+        var M = [[Double]]()
+        M.reserveCapacity(n + 3)
+        for i in 0..<n { M.append(K[i] + P[i]) }
+        for row in MathJS.transpose(P) { M.append(row + [0, 0, 0]) }
+        let U = MathJS.lup(M).U
+        return rankDeficiency((0..<U.count).map { U[$0][$0] }, dim: M.count)
     }
 
     static func applyTPS(_ p: Point2D, coeffs: TransformCoefficients, refPoints: [Point2D]) -> Point2D {
@@ -387,7 +450,7 @@ public final class PointGeoreferencer: @unchecked Sendable {
 
     public func georefAffineWithTriangleContains(_ p: Point2D, extra: inout TransformExtra) throws -> Point2D? {
         if _params.tinOnly == true { return nil }
-        return try triangleContainsTransform(p, data: try forwardTriangleData(), extra: &extra)
+        return try triangleContainsTransform(p, data: try nonEmpty(forwardTriangleData(), ctrlPts1.count), extra: &extra)
     }
 
     public func georefAffineWithTriangleContains(_ pts: [Point2D]) throws -> [Point2D]? {
@@ -397,7 +460,7 @@ public final class PointGeoreferencer: @unchecked Sendable {
 
     public func georefAffineWithTriangleContains(_ pts: [Point2D], extra: inout [TransformExtra]) throws -> [Point2D]? {
         if _params.tinOnly == true { return nil }
-        let data = try forwardTriangleData()
+        let data = try nonEmpty(forwardTriangleData(), ctrlPts1.count)
         return try batch(pts, extra: &extra) { p, e in try triangleContainsTransform(p, data: data, extra: &e) }
     }
 
@@ -410,7 +473,7 @@ public final class PointGeoreferencer: @unchecked Sendable {
 
     public func georefInverseAffineWithTriangleContains(_ p: Point2D, extra: inout TransformExtra) throws -> Point2D? {
         if _params.tinOnly == true { return nil }
-        return try triangleContainsTransform(p, data: try inverseTriangleData(), extra: &extra)
+        return try triangleContainsTransform(p, data: try nonEmpty(inverseTriangleData(), ctrlPts2.count), extra: &extra)
     }
 
     public func georefInverseAffineWithTriangleContains(_ pts: [Point2D]) throws -> [Point2D]? {
@@ -420,12 +483,22 @@ public final class PointGeoreferencer: @unchecked Sendable {
 
     public func georefInverseAffineWithTriangleContains(_ pts: [Point2D], extra: inout [TransformExtra]) throws -> [Point2D]? {
         if _params.tinOnly == true { return nil }
-        let data = try inverseTriangleData()
+        let data = try nonEmpty(inverseTriangleData(), ctrlPts2.count)
         return try batch(pts, extra: &extra) { p, e in try triangleContainsTransform(p, data: data, extra: &e) }
     }
 
+    private func nonEmpty(_ data: TriangleSetData, _ count: Int) throws -> TriangleSetData {
+        if data.triangles.isEmpty { throw NoTrianglesError(method: "TriangleContains", actual: count) }
+        return data
+    }
+
+    private func nonEmpty(_ data: TINData, _ count: Int) throws -> TINData {
+        if data.triangles.isEmpty { throw NoTrianglesError(method: "TIN", actual: count) }
+        return data
+    }
+
     private func triangleContainsTransform(_ p: Point2D, data: TriangleSetData, extra: inout TransformExtra) throws -> Point2D {
-        guard let (idx, inside) = data.locator.locate(p) else { throw GeorefError.noTriangles }
+        guard let (idx, inside) = data.locator.locate(p) else { throw NoTrianglesError(method: "TriangleContains", actual: data.locator.vertices.count) }
         extra.inside = inside
         return GeometryLib.affineTransformPoint(p, data.affineParams[idx])
     }
@@ -434,7 +507,7 @@ public final class PointGeoreferencer: @unchecked Sendable {
 
     /// Affine transform CRS1 → CRS2 on the Delaunay TIN (JS `georefAffineWithTIN`). Outside the
     /// hull the affine frame of the triangle with the nearest centroid is extrapolated.
-    /// - Throws: `GeorefError.noTriangles` if the control points have no triangulation.
+    /// - Throws: `NoTrianglesError` if the control points have no triangulation (even for an empty batch).
     public func georefAffineWithTIN(_ p: Point2D) throws -> Point2D {
         var e = TransformExtra()
         return try georefAffineWithTIN(p, extra: &e)
@@ -442,7 +515,7 @@ public final class PointGeoreferencer: @unchecked Sendable {
 
     /// As `georefAffineWithTIN(_:)`, also reporting `inside`, `flippedTriangle` and `orientationOutlier`.
     public func georefAffineWithTIN(_ p: Point2D, extra: inout TransformExtra) throws -> Point2D {
-        try tinTransform(p, data: try forwardTINData(), extra: &extra)
+        try tinTransform(p, data: try nonEmpty(forwardTINData(), ctrlPts1.count), extra: &extra)
     }
 
     public func georefAffineWithTIN(_ pts: [Point2D]) throws -> [Point2D] {
@@ -451,7 +524,7 @@ public final class PointGeoreferencer: @unchecked Sendable {
     }
 
     public func georefAffineWithTIN(_ pts: [Point2D], extra: inout [TransformExtra]) throws -> [Point2D] {
-        let data = try forwardTINData()
+        let data = try nonEmpty(forwardTINData(), ctrlPts1.count)
         return try batch(pts, extra: &extra) { p, e in try tinTransform(p, data: data, extra: &e) }
     }
 
@@ -463,7 +536,7 @@ public final class PointGeoreferencer: @unchecked Sendable {
     }
 
     public func georefInverseAffineWithTIN(_ p: Point2D, extra: inout TransformExtra) throws -> Point2D {
-        try tinTransform(p, data: try inverseTINData(), extra: &extra)
+        try tinTransform(p, data: try nonEmpty(inverseTINData(), ctrlPts2.count), extra: &extra)
     }
 
     public func georefInverseAffineWithTIN(_ pts: [Point2D]) throws -> [Point2D] {
@@ -472,12 +545,12 @@ public final class PointGeoreferencer: @unchecked Sendable {
     }
 
     public func georefInverseAffineWithTIN(_ pts: [Point2D], extra: inout [TransformExtra]) throws -> [Point2D] {
-        let data = try inverseTINData()
+        let data = try nonEmpty(inverseTINData(), ctrlPts2.count)
         return try batch(pts, extra: &extra) { p, e in try tinTransform(p, data: data, extra: &e) }
     }
 
     private func tinTransform(_ p: Point2D, data: TINData, extra: inout TransformExtra) throws -> Point2D {
-        guard let (idx, inside) = data.locator.locate(p) else { throw GeorefError.noTriangles }
+        guard let (idx, inside) = data.locator.locate(p) else { throw NoTrianglesError(method: "TIN", actual: data.vertices.count) }
         extra.inside = inside
         extra.flippedTriangle = inside && data.flipped.contains(idx)
         extra.orientationOutlier = inside && data.outliers.contains(idx)
@@ -532,7 +605,10 @@ public final class PointGeoreferencer: @unchecked Sendable {
     private func fallbackTransform(_ p: Point2D, data: TINData, inverse: Bool, extra: inout TransformExtra) throws -> Point2D {
         // Containment only: when the point is outside, JS computes the nearest triangle and then
         // discards it, so that (costly, geodesic in geographic CRS) scan is skipped here.
-        guard let (idx, inside) = data.locator.locate(p, needNearestWhenOutside: false) else { throw GeorefError.noTriangles }
+        // JS checks per point here (through georefAffineWithTIN), so an empty batch does not throw.
+        guard let (idx, inside) = data.locator.locate(p, needNearestWhenOutside: false) else {
+            throw NoTrianglesError(method: "TIN", actual: (inverse ? ctrlPts2 : ctrlPts1).count)
+        }
         extra.inside = inside
         extra.flippedTriangle = inside && data.flipped.contains(idx)
         extra.orientationOutlier = inside && data.outliers.contains(idx)

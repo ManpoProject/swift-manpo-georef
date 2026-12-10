@@ -5,6 +5,39 @@ with `python-manpo-georef`. The Swift port reproduces the JS behaviour bit for b
 the items below, except where `README.md › Known differences` says otherwise. Nothing here was
 changed in the JS or Python repositories.
 
+## Status (manpo-georeflib 0.2.0)
+
+JS items 1–5 below were fixed in `manpo-georeflib` 0.2.0
+(ManpoProject/js-manpo-georef-lib PR #1, commit `8d0b9de`, not yet on npm). The Swift port follows
+0.2.0 and stays bit-identical, including the new error messages.
+
+* `nearestTriangleInTIN` returns the triangle index.
+* Empty triangulations throw `NoTrianglesError`.
+  * TIN and triangle-contains methods throw it before transforming anything, even for an empty batch.
+  * The TIN-with-TPS-fallback methods check per point, so an empty batch returns `[]`.
+* Rank-deficient TPS and polynomial systems throw `SingularMatrixError`. The rank check compares each
+  pivot against max(rows, cols)·ε·max|pivot|.
+  * For TPS the check runs on a centred, uniformly scaled copy of the points. The solve still uses
+    the original system, so valid TPS results did not change.
+* Polynomials are fitted in centred and scaled coordinates by Householder QR. The coefficients carry
+  `center` and `scale`.
+* The dependency versions are pinned exactly.
+
+Still open:
+
+* **The TPS solve itself still uses mathjs, with its absolute 1e-15 zero test.** A valid configuration
+  can therefore pass the new rank check and then fail in the solve. Example: five points spread over
+  1e-9 units around (5e5, 4e6). JS and Swift both throw `SingularMatrixError` ("Linear system cannot
+  be solved since matrix is singular"). This doesn't matter at map scales, but solving the
+  normalised system, as the rank check already does, would remove it.
+* **Triangles whose target points are exactly collinear still fail with mathjs's `inv` error.** The
+  `Error: Cannot calculate inverse, determinant is zero` comes from `affineParamsOfTriangle`, not a
+  typed error. Fixture `near-collinear-lonlat` has an inverse TIN containing such a triangle.
+* **Python port:** the triangle search was aligned with JS on branch `claude/js-parity-triangle-search`
+  of python-manpo-georef. Porting the 0.2.0 fixes is in progress.
+
+The original findings follow, as reported against 0.1.7.
+
 ## JavaScript (`manpo-georeflib` 0.1.7)
 
 1. **`GeometryLib.nearestTriangleInTIN` always throws.**

@@ -41,14 +41,33 @@ public struct SingularMatrixError: Error, Equatable, Sendable, CustomStringConve
     public var errorDescription: String? { message }
 }
 
-/// Errors for conditions where the JS library throws a plain `Error` or a `TypeError`.
+/// Thrown when a triangle-based transform (TIN or triangle-contains) has no triangles to work with:
+/// fewer than three control points, all of them collinear or coincident, or — for triangle-contains —
+/// every candidate triangle rejected (a duplicated control point is enough). JS `NoTrianglesError` (0.2.0+).
+public struct NoTrianglesError: Error, Equatable, Sendable, CustomStringConvertible, LocalizedError {
+    /// `"TIN"`, `"TriangleContains"` or the GeometryLib function name.
+    public let method: String
+    /// Number of control points supplied.
+    public let actual: Int
+
+    public init(method: String, actual: Int) {
+        self.method = method
+        self.actual = actual
+    }
+
+    /// Same text as the JS `message`.
+    public var message: String {
+        "\(method): no usable triangles could be built from \(actual) control points " +
+            "(need at least 3 points that are not all collinear or coincident)"
+    }
+    public var description: String { "NoTrianglesError: \(message)" }
+    public var errorDescription: String? { message }
+}
+
+/// Errors for conditions where the JS library throws a plain `Error`.
 public enum GeorefError: Error, Equatable, Sendable, CustomStringConvertible, LocalizedError {
     /// `ctrlPts1` and `ctrlPts2` differ in length (JS: plain `Error` from the constructor, same text).
     case controlPointCountMismatch(count1: Int, count2: Int)
-    /// The Delaunay triangulation (or the triangle-contains set) has no triangle: fewer than
-    /// three control points, or all of them collinear/coincident. The JS library crashes with a
-    /// `TypeError` in this situation; the Swift port reports it explicitly.
-    case noTriangles
     /// A mathjs operation failed (e.g. `inv` of a matrix with zero determinant), carrying the
     /// mathjs message verbatim. JS throws a plain `Error` with that message.
     case math(String)
@@ -60,8 +79,6 @@ public enum GeorefError: Error, Equatable, Sendable, CustomStringConvertible, Lo
         switch self {
         case let .controlPointCountMismatch(c1, c2):
             return "PointGeoreferencer: ctrlPts1 and ctrlPts2 must have the same length (got \(c1) vs \(c2))"
-        case .noTriangles:
-            return "PointGeoreferencer: the triangulation has no triangles (need at least 3 non-collinear control points)"
         case let .math(m):
             return m
         case let .illegalArgument(m):

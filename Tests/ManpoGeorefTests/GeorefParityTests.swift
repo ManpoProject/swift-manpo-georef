@@ -19,7 +19,7 @@ final class GeorefParityTests: XCTestCase {
             let g = try makeGeoref(d)
             let s = d["structure"]!
             if let tinError = s["tinError"] {
-                XCTFail("\(name): unexpected JS TIN error \(tinError)")
+                XCTAssertThrowsError(try g.tinTriangles()) { assertSameError($0, tinError, "\(name): forward TIN") }
                 continue
             }
             let tin = try XCTUnwrap(try g.tin())
@@ -29,7 +29,13 @@ final class GeorefParityTests: XCTestCase {
             XCTAssertEqual(try g.tinTriangles(), s["triangles"]!.triangles, "\(name): triangle list")
             XCTAssertEqual(try g.tinFlippedIndices(), Set(s["flipped"]!.ints), "\(name): flipped")
             XCTAssertEqual(try g.tinOrientationOutliers(), Set(s["outliers"]!.ints), "\(name): outliers")
-            for (label, actual) in [("forwardAffine", try g.tinForwardAffineParams()), ("inverseAffine", try g.tinInverseAffineParams())] {
+            var affine = [("forwardAffine", try g.tinForwardAffineParams())]
+            if let e = s["inverseTinError"] {
+                XCTAssertThrowsError(try g.tinInverseAffineParams()) { assertSameError($0, e, "\(name): inverse TIN") }
+            } else {
+                affine.append(("inverseAffine", try g.tinInverseAffineParams()))
+            }
+            for (label, actual) in affine {
                 let expected = s[label]!.array
                 XCTAssertEqual(actual.count, expected.count, "\(name): \(label) count")
                 for (i, (a, e)) in zip(actual, expected).enumerated() {
@@ -63,6 +69,11 @@ final class GeorefParityTests: XCTestCase {
             }
             parity.check(c.x, r["x"]!.doubles, "\(what).x")
             parity.check(c.y, r["y"]!.doubles, "\(what).y")
+            XCTAssertEqual(c.center == nil, r["center"] == nil, "\(what): center presence")
+            if let center = r["center"], let scale = r["scale"] {
+                parity.check(c.center ?? [], center.doubles, "\(what).center")
+                parity.check(c.scale ?? [], scale.doubles, "\(what).scale")
+            }
         } catch {
             guard let e = expected["error"] else { return XCTFail("\(what): Swift threw \(error), JS did not") }
             assertSameError(error, e, what)
@@ -146,7 +157,8 @@ final class GeorefParityTests: XCTestCase {
 
     /// Batch calls must equal per-point calls, with `extra` arrays parallel to the input (JS `_batchOrSingle`).
     func testBatchMatchesSinglePoint() throws {
-        for d in Fixtures.georef["datasets"]!.array where d["structure"]!["triangles"]!.array.count > 0 {
+        for d in Fixtures.georef["datasets"]!.array
+        where (d["structure"]!["triangles"]?.array.count ?? 0) > 0 && d["structure"]!["inverseTinError"] == nil {
             let name = d["name"]!.string
             let g = try makeGeoref(d)
             let fq = d["forwardQueries"]!.points, iq = d["inverseQueries"]!.points
@@ -173,7 +185,7 @@ final class GeorefParityTests: XCTestCase {
     /// The grid-indexed triangle search must agree with the literal port of JS
     /// `georefTriangleForPoint` on every query, including the flipped preference.
     func testLocatorMatchesReferenceSearch() throws {
-        for d in Fixtures.georef["datasets"]!.array where d["structure"]!["triangles"]!.array.count > 0 {
+        for d in Fixtures.georef["datasets"]!.array where (d["structure"]!["triangles"]?.array.count ?? 0) > 0 {
             let name = d["name"]!.string
             let p1 = d["ctrlPts1"]!.points, p2 = d["ctrlPts2"]!.points
             let tris = d["structure"]!["triangles"]!.triangles
@@ -185,10 +197,10 @@ final class GeorefParityTests: XCTestCase {
                 let cents = GeometryLib.centroidsOfTriangles(tris, vertices)
                 let loc = TriangleLocator(triangles: tris, vertices: vertices, centroids: cents, crs: crs, flipped: fl)
                 for p in queries {
-                    let ref = GeometryLib.georefTriangleForPoint(tris, vertices, cents, p, crs: crs, flippedIndices: fl)
+                    let ref = try GeometryLib.georefTriangleForPoint(tris, vertices, cents, p, crs: crs, flippedIndices: fl)
                     let got = loc.locate(p)
-                    XCTAssertEqual(got?.index, ref?.index, "\(name) \(p)")
-                    XCTAssertEqual(got?.inside, ref?.inside, "\(name) \(p)")
+                    XCTAssertEqual(got?.index, ref.index, "\(name) \(p)")
+                    XCTAssertEqual(got?.inside, ref.inside, "\(name) \(p)")
                 }
             }
         }

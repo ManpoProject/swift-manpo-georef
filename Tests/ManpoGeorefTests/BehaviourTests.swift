@@ -164,13 +164,13 @@ final class BehaviourTests: XCTestCase {
                 let p = Point2D(x, y)
                 let cover = T.indices.filter { GeometryLib.isPointInTriangle(V[T[$0].a], V[T[$0].b], V[T[$0].c], p) }
                 // the indexed lookup always agrees with the reference search
-                let ref = GeometryLib.georefTriangleForPoint(T, V, C, p, crs: .simple, flippedIndices: F)
-                XCTAssertEqual(locator.locate(p)?.index, ref?.index)
+                let ref = try GeometryLib.georefTriangleForPoint(T, V, C, p, crs: .simple, flippedIndices: F)
+                XCTAssertEqual(locator.locate(p)?.index, ref.index)
                 if cover.count >= 2 && cover.contains(where: { !F.contains($0) }) {
                     decidable += 1
-                    let without = try XCTUnwrap(GeometryLib.georefTriangleForPoint(T, V, C, p, crs: .simple)).index
+                    let without = try GeometryLib.georefTriangleForPoint(T, V, C, p, crs: .simple).index
                     if F.contains(without) { flippedWithout += 1 }
-                    XCTAssertFalse(F.contains(try XCTUnwrap(ref).index))
+                    XCTAssertFalse(F.contains(ref.index))
                     var e = TransformExtra()
                     _ = try g.georefInverseAffineWithTIN(p, extra: &e)
                     XCTAssertEqual(e.flippedTriangle, false)
@@ -248,7 +248,7 @@ final class BehaviourTests: XCTestCase {
         XCTAssertThrowsError(try two.georefTPS(Point2D(0, 0))) {
             XCTAssertEqual($0 as? InsufficientControlPointsError, InsufficientControlPointsError(required: 3, actual: 2, method: "TPS"))
         }
-        XCTAssertThrowsError(try two.georefAffineWithTIN(Point2D(0, 0))) { XCTAssertEqual($0 as? GeorefError, .noTriangles) }
+        XCTAssertThrowsError(try two.georefAffineWithTIN(Point2D(0, 0))) { XCTAssertEqual($0 as? NoTrianglesError, NoTrianglesError(method: "TIN", actual: 2)) }
         XCTAssertThrowsError(try two.georefPolynomial(Point2D(0, 0), order: .first)) {
             XCTAssertEqual(($0 as? InsufficientControlPointsError)?.message, "Polynomial(order=1): need at least 3 control points, got 2")
         }

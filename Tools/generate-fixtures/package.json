@@ -7,12 +7,6 @@
     "generate": "node generate.mjs && node gen-geodesic.mjs"
   },
   "dependencies": {
-    "manpo-georeflib": "0.1.7"
-  },
-  "overrides": {
-    "delaunator": "5.0.1",
-    "mathjs": "15.2.0",
-    "geographiclib-geodesic": "2.1.1",
-    "robust-predicates": "3.0.2"
+    "manpo-georeflib": "github:ManpoProject/js-manpo-georef-lib#8d0b9de13b6752c2c3d7a5f5f912b8fc0103a751"
   }
 }

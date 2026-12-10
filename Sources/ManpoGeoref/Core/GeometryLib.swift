@@ -161,18 +161,18 @@ public enum GeometryLib {
     }
 
     /// Index of the triangle of the TIN whose centroid is nearest to `p`, among the triangles
-    /// incident to the vertex nearest to `p`.
-    ///
-    /// - Note: In JS 0.1.7 this function always throws a `TypeError` (it passes the
-    ///   `[index, triangle]` pair where a triangle is expected). The Swift version implements the
-    ///   documented intent and is equivalent to `nearestTriangleIndex(p, trianglesInTIN(tin), pointsInTIN(tin), crs)`.
-    public static func nearestTriangleInTIN(_ p: Point2D, _ tin: Delaunator, crs: Crs) -> Int? {
-        nearestTriangleIndex(p, trianglesInTIN(tin), pointsInTIN(tin), crs: crs)
+    /// incident to the vertex nearest to `p` (JS `nearestTriangleInTIN`, fixed in 0.2.0 to delegate
+    /// to `nearestTriangleIndex`).
+    public static func nearestTriangleInTIN(_ p: Point2D, _ tin: Delaunator, crs: Crs) throws -> Int? {
+        try nearestTriangleIndex(p, trianglesInTIN(tin), pointsInTIN(tin), crs: crs)
     }
 
     /// Index of the triangle whose centroid is nearest to `p`, among the triangles incident to the
-    /// vertex nearest to `p` (JS `nearestTriangleIndex`). `nil` where JS would throw (no triangle).
-    public static func nearestTriangleIndex(_ p: Point2D, _ triangles: [Triangle], _ vertices: [Point2D], crs: Crs) -> Int? {
+    /// vertex nearest to `p` (JS `nearestTriangleIndex`).
+    /// - Returns: `nil` if the nearest vertex belongs to no triangle (JS: `TypeError`).
+    /// - Throws: `NoTrianglesError` if `triangles` is empty.
+    public static func nearestTriangleIndex(_ p: Point2D, _ triangles: [Triangle], _ vertices: [Point2D], crs: Crs) throws -> Int? {
+        if triangles.isEmpty { throw NoTrianglesError(method: "nearestTriangleIndex", actual: vertices.count) }
         guard let nearest = nearestPoint(p, vertices, crs: crs) else { return nil }
         let tri = trianglesIncludeVertexIndex(nearest.index, triangles)
         var best: (order: Int, triIndex: Int, distance: Double)? = nil
@@ -477,10 +477,10 @@ public enum GeometryLib {
     ///
     /// This is the reference O(n) implementation; `PointGeoreferencer` uses an equivalent
     /// grid-indexed version (`TriangleLocator`).
-    /// - Returns: `nil` when `triangles` is empty (JS throws a `TypeError`).
+    /// - Throws: `NoTrianglesError` when `triangles` is empty.
     public static func georefTriangleForPoint(_ triangles: [Triangle], _ points: [Point2D], _ centroids: [Point2D],
-                                              _ p: Point2D, crs: Crs, flippedIndices: Set<Int>? = nil) -> (index: Int, inside: Bool)? {
-        guard !centroids.isEmpty else { return nil }
+                                              _ p: Point2D, crs: Crs, flippedIndices: Set<Int>? = nil) throws -> (index: Int, inside: Bool) {
+        if triangles.isEmpty { throw NoTrianglesError(method: "georefTriangleForPoint", actual: points.count) }
         let distArr = centroids.enumerated().map { (index: $0.offset, distance: distance(p, $0.element, crs: crs)) }
         func contains(_ i: Int) -> Bool {
             let tri = triangles[i]

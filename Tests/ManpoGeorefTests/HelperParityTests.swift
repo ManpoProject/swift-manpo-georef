@@ -108,16 +108,26 @@ final class HelperParityTests: XCTestCase {
         XCTAssertEqual(GeometryLib.trianglesInTIN(GeometryLib.generateTIN(pts)), tris)
         for c in g["triangleForPoint"]!.array {
             let p = c["p"]!.point
-            let plain = GeometryLib.georefTriangleForPoint(tris, pts, cents, p, crs: .simple)
-            XCTAssertEqual(plain?.index, c["plain"]![0].int)
-            XCTAssertEqual(plain?.inside, c["plain"]![1].bool)
-            let fl = GeometryLib.georefTriangleForPoint(tris, pts, cents, p, crs: .simple, flippedIndices: flipped)
-            XCTAssertEqual(fl?.index, c["flipped"]![0].int)
-            XCTAssertEqual(fl?.inside, c["flipped"]![1].bool)
-            XCTAssertEqual(GeometryLib.nearestTriangleIndex(p, tris, pts, crs: .simple), c["nearestTriangleIndex"]!.int)
+            let plain = try GeometryLib.georefTriangleForPoint(tris, pts, cents, p, crs: .simple)
+            XCTAssertEqual(plain.index, c["plain"]![0].int)
+            XCTAssertEqual(plain.inside, c["plain"]![1].bool)
+            let fl = try GeometryLib.georefTriangleForPoint(tris, pts, cents, p, crs: .simple, flippedIndices: flipped)
+            XCTAssertEqual(fl.index, c["flipped"]![0].int)
+            XCTAssertEqual(fl.inside, c["flipped"]![1].bool)
+            XCTAssertEqual(try GeometryLib.nearestTriangleIndex(p, tris, pts, crs: .simple), c["nearestTriangleIndex"]!.int)
         }
-        // JS nearestTriangleInTIN always throws (documented bug); Swift implements the intent.
-        XCTAssertNotNil(g["nearestTriangleInTINThrows"]!["error"])
+        for c in g["nearestTriangleInTIN"]!.array {
+            let tin = GeometryLib.generateTIN(c["pts"]!.points)
+            do {
+                let r = try GeometryLib.nearestTriangleInTIN(c["p"]!.point, tin, crs: .simple)
+                XCTAssertEqual(r, try XCTUnwrap(c["r"]).int)
+            } catch {
+                assertSameError(error, try XCTUnwrap(c["error"]), "nearestTriangleInTIN")
+            }
+        }
+        XCTAssertThrowsError(try GeometryLib.georefTriangleForPoint([], [Point2D(0, 0)], [], Point2D(0, 0), crs: .simple)) {
+            assertSameError($0, g["georefTriangleForPointEmpty"]!["error"]!, "georefTriangleForPoint([])")
+        }
 
         parity.report("GeometryLib")
         XCTAssertEqual(parity.mismatches, 0)

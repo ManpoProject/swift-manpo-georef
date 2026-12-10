@@ -3,6 +3,8 @@
 // dependencies pinned to the versions in the JS repository's own lockfile).
 //
 // Usage (from this folder):   npm ci && npm run generate
+// The JS library is installed from GitHub at a pinned commit (see package.json); it pins its
+// own dependencies exactly since 0.2.0.
 //
 // Output: Tests/ManpoGeorefTests/Fixtures/georef.json (plus geodesic.json via gen-geodesic.mjs).
 //
@@ -24,7 +26,7 @@ const versions = {}
 for (const pkg of ['manpo-georeflib', 'delaunator', 'mathjs', 'geographiclib-geodesic', 'robust-predicates']) {
   versions[pkg] = JSON.parse(readFileSync(join(here, 'node_modules', pkg, 'package.json'), 'utf-8')).version
 }
-const expected = { 'manpo-georeflib': '0.1.7', delaunator: '5.0.1', mathjs: '15.2.0', 'geographiclib-geodesic': '2.1.1', 'robust-predicates': '3.0.2' }
+const expected = { 'manpo-georeflib': '0.2.0', delaunator: '5.0.1', mathjs: '15.2.0', 'geographiclib-geodesic': '2.1.1', 'robust-predicates': '3.0.2' }
 for (const [k, v] of Object.entries(expected)) {
   if (versions[k] !== v) throw new Error(`expected ${k}@${v}, found ${versions[k]} — run npm ci`)
 }
@@ -206,6 +208,28 @@ function datasets () {
     ctrlPts2: [[10, 5], [110, 8], [105, 112], [3, 98], [55, 52], [56, 51]]
   })
 
+  // UTM-scale metres spread over ~1000 km: the TPS rank check must not reject valid input.
+  {
+    const p1 = [], p2 = []
+    for (let i = 0; i < 20; i++) {
+      const x = 300000 + uniform(0, 1e6), y = 3.5e6 + uniform(0, 1e6)
+      p1.push([x, y])
+      p2.push([(x - 300000) / 500 + 3 * Math.sin(y / 2e5), (4.5e6 - y) / 500 + 2 * Math.cos(x / 3e5)])
+    }
+    list.push({ name: 'utm-metres', description: 'Simple → Simple, UTM-like metres over ~1000 km (scale-independence of the rank checks)', crs1: 'Simple', crs2: 'Simple', ctrlPts1: p1, ctrlPts2: p2 })
+  }
+
+  // Nearly collinear lon/lat (0.001° steps near lon 140): after rounding the points are ~1e-12 off
+  // the line, so TPS is accepted as full rank but extremely ill-conditioned.
+  {
+    const p1 = [], p2 = []
+    for (let i = 0; i < 8; i++) {
+      p1.push([140 + i * 0.001, 35 + i * 0.001])
+      p2.push([100 + i * 10, 500 - i * 10 + (i % 2)])
+    }
+    list.push({ name: 'near-collinear-lonlat', description: 'Points on a lon/lat line in 0.001° steps (collinear up to rounding)', crs1: 'Geographic', crs2: 'Simple', ctrlPts1: p1, ctrlPts2: p2 })
+  }
+
   list.push({
     name: 'collinear',
     description: 'All control points collinear: no triangles; JS throws TypeError, TPS is singular',
@@ -278,16 +302,20 @@ function runDataset (d) {
   const s = {}
   try {
     g._computeForwardTIN()
-    g._computeInverseTIN()
     s.triangles = enc(g.georefTIN1Triangles)
     s.halfedges = enc(g.georefTIN1.halfedges)
     s.hull = enc(g.georefTIN1.hull)
     s.flipped = enc(g.georefTIN1FlippedIndices)
     s.outliers = enc(g.georefTIN1OrientationOutliers)
     s.forwardAffine = enc(g.tin1AffineParams)
-    s.inverseAffine = enc(g.tin2AffineParams)
   } catch (e) {
     s.tinError = errorInfo(e)
+  }
+  try {
+    g._computeInverseTIN()
+    s.inverseAffine = enc(g.tin2AffineParams)
+  } catch (e) {
+    s.inverseTinError = errorInfo(e)
   }
   if (d.ctrlPts1.length <= 30) {
     const t = attempt(() => { g._computeForwardTriangles(); g._computeInverseTriangles(); return [g.georefTriangles1, g.georefTriangles2] })
@@ -481,7 +509,18 @@ function geometryCases () {
     }
     out.triangleForPointData = { pts: enc(pts), triangles: enc(tris), flipped: enc(flipped) }
   }
-  out.nearestTriangleInTINThrows = attempt(() => { const tin = G.generateTIN([[0, 0], [1, 0], [0, 1], [1, 1]]); return G.nearestTriangleInTIN([0.2, 0.2], tin, Crs.Simple) })
+  out.nearestTriangleInTIN = []
+  {
+    const pts = Array.from({ length: 12 }, randXY)
+    const tin = G.generateTIN(pts)
+    for (let i = 0; i < 20; i++) {
+      const p = randXY()
+      out.nearestTriangleInTIN.push({ pts, p, ...attempt(() => G.nearestTriangleInTIN(p, tin, Crs.Simple)) })
+    }
+    // empty triangulation
+    out.nearestTriangleInTIN.push({ pts: [[0, 0], [1, 1], [2, 2]], p: [0.5, 0], ...attempt(() => G.nearestTriangleInTIN([0.5, 0], G.generateTIN([[0, 0], [1, 1], [2, 2]]), Crs.Simple)) })
+  }
+  out.georefTriangleForPointEmpty = attempt(() => G.georefTriangleForPoint([], [[0, 0]], [], [0, 0], Crs.Simple))
   return out
 }
 
@@ -499,5 +538,5 @@ writeFileSync(outPath, JSON.stringify(fixture) + '\n')
 console.log(`wrote ${outPath}`)
 for (const d of fixture.datasets) {
   const s = d.structure
-  console.log(`  ${d.name.padEnd(22)} n=${String(d.ctrlPts1.length).padStart(2)} tris=${(s.triangles ?? []).length} flipped=${(s.flipped ?? []).length} outliers=${(s.outliers ?? []).length} fq=${d.forwardQueries.length} iq=${d.inverseQueries.length}${s.tinError ? ' tinError=' + s.tinError.message : ''}`)
+  console.log(`  ${d.name.padEnd(22)} n=${String(d.ctrlPts1.length).padStart(2)} tris=${(s.triangles ?? []).length} flipped=${(s.flipped ?? []).length} outliers=${(s.outliers ?? []).length} fq=${d.forwardQueries.length} iq=${d.inverseQueries.length}${s.tinError ? ' tinError=' + s.tinError.message : ''}${s.inverseTinError ? ' inverseTinError=' + s.inverseTinError.message : ''}`)
 }

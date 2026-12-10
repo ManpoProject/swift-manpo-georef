@@ -126,7 +126,7 @@ func jsErrorDescription(_ error: Error) -> (name: String, message: String) {
     switch error {
     case let e as InsufficientControlPointsError: return ("InsufficientControlPointsError", e.message)
     case let e as SingularMatrixError: return ("SingularMatrixError", e.message)
-    case GeorefError.noTriangles: return ("TypeError", "")
+    case let e as NoTrianglesError: return ("NoTrianglesError", e.message)
     case let GeorefError.math(m): return ("Error", m)
     case let GeorefError.illegalArgument(m): return ("Error", m)
     case let e as GeorefError: return ("Error", e.message)
@@ -138,8 +138,5 @@ func assertSameError(_ error: Error, _ expected: JSONValue, _ what: String, file
     let (name, message) = jsErrorDescription(error)
     let eName = expected["name"]!.string, eMessage = expected["message"]!.string
     XCTAssertEqual(name, eName, "\(what): error type", file: file, line: line)
-    // JS TypeErrors come from crashing on an empty triangle list; their text is incidental.
-    if eName != "TypeError" {
-        XCTAssertEqual(message, eMessage, "\(what): error message", file: file, line: line)
-    }
+    XCTAssertEqual(message, eMessage, "\(what): error message", file: file, line: line)
 }

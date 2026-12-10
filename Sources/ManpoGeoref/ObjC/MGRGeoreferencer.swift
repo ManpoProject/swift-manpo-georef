@@ -90,7 +90,7 @@ func mgrNSError(_ error: Error) -> NSError {
         info["actual"] = e.actual
     case is SingularMatrixError: code = .singularMatrix
     case GeorefError.controlPointCountMismatch: code = .controlPointCountMismatch
-    case GeorefError.noTriangles: code = .noTriangles
+    case is NoTrianglesError: code = .noTriangles
     case GeorefError.math: code = .math
     case GeorefError.illegalArgument: code = .illegalArgument
     default: code = .invalidArgument
